@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Pokemon Team Builder</title>
+
+  <style>
+    body {
+      margin: 0;
+      font-family: Arial, sans-serif;
+      background: #bfe3ee;
+    }
+
+    .card {
+      max-width: 620px;
+      margin: 24px auto;
+      background: #fff;
+      border: 6px solid #d9a21b;
+      border-radius: 40px;
+      padding: 26px 26px 18px;
+      box-sizing: border-box;
+    }
+
+    h2 {
+      margin: 0 0 6px;
+      text-align: center;
+      font-family: "Times New Roman", Times, serif;
+      font-size: 22px;
+      font-weight: 700;
+    }
+
+    .top {
+      display: flex;
+      justify-content: center;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .top input {
+      width: 220px;
+      padding: 4px 6px;
+      font-size: 14px;
+    }
+
+    .top button {
+      padding: 4px 10px;
+      font-size: 14px;
+    }
+
+    .center {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      min-height: 320px;
+    }
+
+    #pokeImg {
+      image-rendering: pixelated;
+      width: 220px;
+      height: 220px;
+      object-fit: contain;
+      display: none;
+    }
+
+    audio {
+      width: 420px;
+      max-width: 100%;
+      display: none;
+    }
+
+    .moves {
+      width: 100%;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 18px;
+      justify-items: center;
+      margin-top: 8px;
+    }
+
+    .moves .col {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      width: 240px;
+      max-width: 100%;
+    }
+
+    select {
+      width: 100%;
+      padding: 3px;
+      font-size: 14px;
+    }
+
+    .actions {
+      text-align: center;
+      margin-top: 10px;
+    }
+
+    .actions button {
+      padding: 4px 12px;
+      font-size: 14px;
+    }
+
+    .team {
+      margin-top: 14px;
+      border: 2px solid #000;
+      display: none;
+    }
+
+    .teamRow {
+      display: grid;
+      grid-template-columns: 140px 1fr;
+      gap: 10px;
+      padding: 10px;
+      border-top: 1px solid #000;
+      align-items: center;
+    }
+
+    .teamRow:first-child {
+      border-top: none;
+    }
+
+    .teamRow img {
+      width: 110px;
+      height: 110px;
+      object-fit: contain;
+      image-rendering: pixelated;
+      justify-self: center;
+    }
+
+    .teamRow ul {
+      margin: 0;
+      padding-left: 22px;
+      line-height: 1.4;
+    }
+
+    .msg {
+      margin-top: 6px;
+      font-size: 14px;
+      color: #b00020;
+      min-height: 18px;
+      text-align: center;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="card">
+    <h2>Name or ID</h2>
+
+    <div class="top">
+      <input id="query" type="text" autocomplete="off" />
+      <button id="findBtn" type="button">Find</button>
+    </div>
+
+    <div class="center">
+      <img id="pokeImg" alt="Pokemon sprite" />
+      <audio id="pokeAudio" controls></audio>
+
+      <div class="moves">
+        <div class="col">
+          <select id="m1"></select>
+          <select id="m2"></select>
+        </div>
+        <div class="col">
+          <select id="m3"></select>
+          <select id="m4"></select>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button id="addBtn" type="button">Add to Team</button>
+      </div>
+
+      <div class="msg" id="msg"></div>
+
+      <div class="team" id="teamBox"></div>
+    </div>
+  </div>
+
+  <script>
+    const API_BASE = "https://pokeapi.co/api/v2/pokemon/";
+    const CACHE_TTL_MS = 1000 * 60 * 60 * 24;
+
+    const el = (id) => document.getElementById(id);
+
+    const queryEl = el("query");
+    const findBtn = el("findBtn");
+    const addBtn = el("addBtn");
+    const imgEl = el("pokeImg");
+    const audioEl = el("pokeAudio");
+    const msgEl = el("msg");
+    const teamBox = el("teamBox");
+
+    const moveSelects = [el("m1"), el("m2"), el("m3"), el("m4")];
+
+    let currentPokemon = null;
+    const team = [];
+
+    function setMsg(text) {
+      msgEl.textContent = text || "";
+    }
+
+    function titleCaseMove(name) {
+      return name.replaceAll("-", " ");
+    }
+
+    function cacheKey(url) {
+      return "poke_cache_v1:" + url;
+    }
+
+    async function cachedFetchJson(url) {
+      const key = cacheKey(url);
+      const raw = localStorage.getItem(key);
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.t && parsed.data) {
+            if (Date.now() - parsed.t < CACHE_TTL_MS) {
+              return parsed.data;
+            }
+          }
+        } catch (_) {}
+      }
+
+      const res = await fetch(url);
+      if (!res.ok) {
+        throw new Error("Request failed: " + res.status);
+      }
+      const data = await res.json();
+
+      try {
+        localStorage.setItem(key, JSON.stringify({ t: Date.now(), data }));
+      } catch (_) {}
+
+      return data;
+    }
+
+    function clearSelect(select) {
+      while (select.firstChild) select.removeChild(select.firstChild);
+    }
+
+    function fillMoveDropdowns(moves) {
+      for (const sel of moveSelects) {
+        clearSelect(sel);
+        const placeholder = document.createElement("option");
+        placeholder.value = "";
+        placeholder.textContent = "";
+        sel.appendChild(placeholder);
+
+        for (const mv of moves) {
+          const opt = document.createElement("option");
+          opt.value = mv;
+          opt.textContent = titleCaseMove(mv);
+          sel.appendChild(opt);
+        }
+
+        if (moves.length > 0) sel.selectedIndex = 1;
+      }
+    }
+
+    function pickSprite(p) {
+      return (
+        p?.sprites?.front_default ||
+        p?.sprites?.other?.["official-artwork"]?.front_default ||
+        p?.sprites?.other?.home?.front_default ||
+        ""
+      );
+    }
+
+    function pickCryUrl(p) {
+      return p?.cries?.latest || p?.cries?.legacy || "";
+    }
+
+    function renderCurrentPokemon(p) {
+      const spriteUrl = pickSprite(p);
+      if (spriteUrl) {
+        imgEl.src = spriteUrl;
+        imgEl.style.display = "block";
+      } else {
+        imgEl.removeAttribute("src");
+        imgEl.style.display = "none";
+      }
+
+      const cryUrl = pickCryUrl(p);
+      if (cryUrl) {
+        audioEl.src = cryUrl;
+        audioEl.load();
+        audioEl.style.display = "block";
+      } else {
+        audioEl.removeAttribute("src");
+        audioEl.style.display = "none";
+      }
+
+      const moveNames = (p.moves || []).map(m => m?.move?.name).filter(Boolean);
+      fillMoveDropdowns(moveNames);
+
+      setMsg("");
+    }
+
+    async function findPokemon() {
+      const q = queryEl.value.trim().toLowerCase();
+      if (!q) {
+        setMsg("Enter a Pokemon name or ID.");
+        return;
+      }
+
+      setMsg("");
+      currentPokemon = null;
+
+      const url = API_BASE + encodeURIComponent(q);
+      try {
+        const data = await cachedFetchJson(url);
+        currentPokemon = data;
+        renderCurrentPokemon(data);
+      } catch (err) {
+        imgEl.style.display = "none";
+        audioEl.style.display = "none";
+        for (const sel of moveSelects) {
+          clearSelect(sel);
+        }
+        setMsg("Pokemon not found. Try a name (e.g., snorlax) or an ID (1-151).");
+      }
+    }
+
+    function getSelectedMoves() {
+      return moveSelects
+        .map(s => s.value)
+        .filter(v => v);
+    }
+
+    function addToTeam() {
+      if (!currentPokemon) {
+        setMsg("Find a Pokemon first.");
+        return;
+      }
+
+      const selectedMoves = getSelectedMoves();
+      while (selectedMoves.length < 4) selectedMoves.push("");
+
+      const entry = {
+        id: currentPokemon.id,
+        name: currentPokemon.name,
+        sprite: pickSprite(currentPokemon),
+        moves: selectedMoves
+      };
+
+      team.push(entry);
+      renderTeam();
+      setMsg("");
+    }
+
+    function renderTeam() {
+      teamBox.innerHTML = "";
+      if (team.length === 0) {
+        teamBox.style.display = "none";
+        return;
+      }
+      teamBox.style.display = "block";
+
+      for (const p of team) {
+        const row = document.createElement("div");
+        row.className = "teamRow";
+
+        const img = document.createElement("img");
+        img.alt = p.name;
+        if (p.sprite) img.src = p.sprite;
+
+        const ul = document.createElement("ul");
+        for (const mv of p.moves) {
+          if (!mv) continue;
+          const li = document.createElement("li");
+          li.textContent = titleCaseMove(mv);
+          ul.appendChild(li);
+        }
+
+        row.appendChild(img);
+        row.appendChild(ul);
+        teamBox.appendChild(row);
+      }
+    }
+
+    findBtn.addEventListener("click", findPokemon);
+    addBtn.addEventListener("click", addToTeam);
+
+    queryEl.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") findPokemon();
+    });
+
+    for (const sel of moveSelects) {
+      clearSelect(sel);
+      const opt = document.createElement("option");
+      opt.value = "";
+      opt.textContent = "";
+      sel.appendChild(opt);
+    }
+  </script>
+</body>
+</html>
